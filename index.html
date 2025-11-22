@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Mortgage Calculator (with optional early payment)</title>
+  <title>Mortgage Calculator with Multiple Early Payments</title>
   <style>
     body {
       font-family: Arial, sans-serif;
-      max-width: 650px;
+      max-width: 800px;
       margin: 20px auto;
       padding: 10px;
     }
@@ -20,12 +20,8 @@
       margin-top: 4px;
       box-sizing: border-box;
     }
-    .inline {
-      display: inline-block;
-      margin-top: 10px;
-    }
     button {
-      margin-top: 15px;
+      margin-top: 10px;
       padding: 8px 12px;
       cursor: pointer;
     }
@@ -34,11 +30,20 @@
       padding: 10px;
       border: 1px solid #ccc;
     }
-    .extra-section {
+    .extra-payments-container {
       margin-top: 10px;
       padding: 10px;
       border: 1px dashed #aaa;
-      display: none;
+    }
+    .extra-payment-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 8px;
+      margin-top: 8px;
+      align-items: center;
+    }
+    .extra-payment-row input[type="number"] {
+      width: 100%;
     }
   </style>
 </head>
@@ -49,17 +54,17 @@
 
   <label>
     Total property price:
-    <input id="totalPrice" type="number" step="1" placeholder="e.g. 200000">
+    <input id="totalPrice" type="number" step="0.01" placeholder="e.g. 200000">
   </label>
 
   <label>
     Initial deposit:
-    <input id="initialDeposit" type="number" step="1" placeholder="e.g. 40000">
+    <input id="initialDeposit" type="number" step="0.01" placeholder="e.g. 40000">
   </label>
 
   <label>
     Annual interest rate (%):
-    <input id="interestRate" type="number" step="1" placeholder="e.g. 5">
+    <input id="interestRate" type="number" step="0.01" placeholder="e.g. 5">
   </label>
 
   <label>
@@ -67,23 +72,11 @@
     <input id="years" type="number" step="1" placeholder="e.g. 30">
   </label>
 
-  <label class="inline">
-    <input type="checkbox" id="useEarlyPayment" onchange="toggleExtraSection()">
-    Use early part payment
-  </label>
-
-  <div id="extraSection" class="extra-section">
-    <h3>Early (extra) payment details</h3>
-
-    <label>
-      Months after start when you make extra payment:
-      <input id="monthsUntilExtra" type="number" step="1" placeholder="e.g. 60 for 5 years">
-    </label>
-
-    <label>
-      Extra payment amount:
-      <input id="extraPayment" type="number" step="1" placeholder="e.g. 10000">
-    </label>
+  <div class="extra-payments-container">
+    <h3>Early payments (optional)</h3>
+    <p>You can add 0, 1 or many early payments. Each one is: month number &amp; amount.</p>
+    <div id="extraPaymentsContainer"></div>
+    <button type="button" onclick="addExtraPaymentRow()">+ Add early payment</button>
   </div>
 
   <button onclick="calculateMortgage()">Calculate</button>
@@ -91,9 +84,42 @@
   <div id="results" class="result"></div>
 
   <script>
-    function toggleExtraSection() {
-      const useEarly = document.getElementById('useEarlyPayment').checked;
-      document.getElementById('extraSection').style.display = useEarly ? 'block' : 'none';
+    // Better rounding to avoid 9999.99 vs 10000 issues from floating point
+    function formatMoney(value) {
+      if (!Number.isFinite(value)) return '0.00';
+      const rounded = Math.round(value * 100) / 100;
+      return rounded.toFixed(2);
+    }
+
+    function addExtraPaymentRow() {
+      const container = document.getElementById('extraPaymentsContainer');
+      const row = document.createElement('div');
+      row.className = 'extra-payment-row';
+
+      row.innerHTML = `
+        <div>
+          <label>
+            Month (after start):
+            <input type="number" class="extra-month" step="1" min="1" placeholder="e.g. 60">
+          </label>
+        </div>
+        <div>
+          <label>
+            Amount:
+            <input type="number" class="extra-amount" step="0.01" placeholder="e.g. 10000">
+          </label>
+        </div>
+        <div>
+          <button type="button" onclick="removeExtraPaymentRow(this)">Remove</button>
+        </div>
+      `;
+
+      container.appendChild(row);
+    }
+
+    function removeExtraPaymentRow(button) {
+      const row = button.closest('.extra-payment-row');
+      if (row) row.remove();
     }
 
     function calculateMortgage() {
@@ -101,14 +127,10 @@
       const initialDeposit = parseFloat(document.getElementById('initialDeposit').value);
       const interestRate = parseFloat(document.getElementById('interestRate').value);
       const years = parseInt(document.getElementById('years').value, 10);
-
-      const useEarly = document.getElementById('useEarlyPayment').checked;
-      const monthsUntilExtra = parseInt(document.getElementById('monthsUntilExtra')?.value, 10);
-      const extraPayment = parseFloat(document.getElementById('extraPayment')?.value);
-
       const resultsDiv = document.getElementById('results');
       resultsDiv.innerHTML = '';
 
+      // Basic validation
       if (
         isNaN(totalPrice) ||
         isNaN(initialDeposit) ||
@@ -129,6 +151,7 @@
       const monthlyRate = annualRate / 12;
       const totalMonths = years * 12;
 
+      // Original monthly payment (before any early payments)
       let originalMonthlyPayment;
       if (monthlyRate === 0) {
         originalMonthlyPayment = loanAmount / totalMonths;
@@ -137,74 +160,118 @@
           loanAmount * monthlyRate / (1 - Math.pow(1 + monthlyRate, -totalMonths));
       }
 
+      // Read extra payments
+      const rows = document.querySelectorAll('.extra-payment-row');
+      let extras = [];
+      rows.forEach(row => {
+        const monthVal = row.querySelector('.extra-month').value;
+        const amountVal = row.querySelector('.extra-amount').value;
+
+        const month = parseInt(monthVal, 10);
+        const amount = parseFloat(amountVal);
+
+        if (!isNaN(month) && !isNaN(amount) && month > 0 && amount > 0) {
+          extras.push({ month, amount });
+        }
+      });
+
+      // Sort extras by month
+      extras.sort((a, b) => a.month - b.month);
+
+      // Start building result HTML
       let html = `
-        <strong>Loan amount:</strong> ${loanAmount.toFixed(2)}<br>
-        <strong>Original monthly payment:</strong> ${originalMonthlyPayment.toFixed(2)}<br>
+        <strong>Loan amount:</strong> ${formatMoney(loanAmount)}<br>
+        <strong>Original monthly payment:</strong> ${formatMoney(originalMonthlyPayment)}<br>
         <strong>Loan term:</strong> ${years} years (${totalMonths} months)<br>
-        <strong>Interest rate:</strong> ${interestRate.toFixed(2)} % per year<br>
+        <strong>Interest rate:</strong> ${formatMoney(interestRate)} % per year<br>
       `;
 
-      if (!useEarly) {
+      // If no extra payments, we are done
+      if (extras.length === 0) {
+        html += '<br><em>No early payments provided. This is just the standard mortgage.</em>';
         resultsDiv.innerHTML = html;
         return;
       }
 
-      if (
-        isNaN(monthsUntilExtra) ||
-        isNaN(extraPayment)
-      ) {
-        resultsDiv.innerHTML = html + '<br><strong>Please fill in early payment details or uncheck "Use early part payment".</strong>';
-        return;
-      }
+      // Now apply early payments one by one
+      let currentBalance = loanAmount;
+      let currentMonthlyPayment = originalMonthlyPayment;
+      let lastMonth = 0;
+      let loanPaidOff = false;
 
-      if (monthsUntilExtra <= 0 || monthsUntilExtra >= totalMonths) {
-        resultsDiv.innerHTML = html +
-          '<br><strong>Months until extra payment must be between 1 and total loan months - 1.</strong>';
-        return;
-      }
+      html += '<br><strong>Early payments timeline:</strong><br>';
 
-      let balanceBeforeExtra;
-      if (monthlyRate === 0) {
-        balanceBeforeExtra = loanAmount - originalMonthlyPayment * monthsUntilExtra;
-      } else {
-        const k = monthsUntilExtra;
-        balanceBeforeExtra =
-          loanAmount * Math.pow(1 + monthlyRate, k) -
-          originalMonthlyPayment * (Math.pow(1 + monthlyRate, k) - 1) / monthlyRate;
-      }
+      for (let i = 0; i < extras.length; i++) {
+        const extra = extras[i];
 
-      const balanceAfterExtra = balanceBeforeExtra - extraPayment;
+        // Ignore payments that are after the loan term
+        if (extra.month >= totalMonths) {
+          html += `<br>Extra payment at month ${extra.month} is beyond the loan term and is ignored.`;
+          continue;
+        }
 
-      if (balanceAfterExtra <= 0) {
+        // Number of months from last event to this extra payment
+        const n = extra.month - lastMonth;
+        if (n <= 0) {
+          html += `<br>Extra payment at month ${extra.month} is not in the future compared to previous one and is ignored.`;
+          continue;
+        }
+
+        // Compute balance just before this extra payment
+        let balanceBeforeExtra;
+        if (monthlyRate === 0) {
+          balanceBeforeExtra = currentBalance - currentMonthlyPayment * n;
+        } else {
+          const factor = Math.pow(1 + monthlyRate, n);
+          balanceBeforeExtra =
+            currentBalance * factor -
+            currentMonthlyPayment * (factor - 1) / monthlyRate;
+        }
+
+        const balanceAfterExtra = balanceBeforeExtra - extra.amount;
+
         html += `
-          <br><strong>Early part payment result:</strong><br>
-          Balance just before extra payment (month ${monthsUntilExtra}): ${balanceBeforeExtra.toFixed(2)}<br>
-          Extra payment: ${extraPayment.toFixed(2)}<br>
-          New balance: ${balanceAfterExtra.toFixed(2)}<br>
-          <strong>Your extra payment is large enough to pay off the loan at that time.</strong>
+          <br>
+          <u>Extra payment #${i + 1}</u><br>
+          Month: ${extra.month}<br>
+          Balance before extra payment: ${formatMoney(balanceBeforeExtra)}<br>
+          Extra payment amount: ${formatMoney(extra.amount)}<br>
         `;
-        resultsDiv.innerHTML = html;
-        return;
+
+        if (balanceAfterExtra <= 0) {
+          html += `
+            Balance after extra payment: ${formatMoney(balanceAfterExtra)}<br>
+            <strong>This extra payment is enough to fully pay off the loan at month ${extra.month}.</strong>
+          `;
+          loanPaidOff = true;
+          break;
+        }
+
+        const remainingMonths = totalMonths - extra.month;
+
+        let newMonthlyPayment;
+        if (monthlyRate === 0) {
+          newMonthlyPayment = balanceAfterExtra / remainingMonths;
+        } else {
+          newMonthlyPayment =
+            balanceAfterExtra * monthlyRate / (1 - Math.pow(1 + monthlyRate, -remainingMonths));
+        }
+
+        html += `
+          Balance after extra payment: ${formatMoney(balanceAfterExtra)}<br>
+          Remaining months: ${remainingMonths}<br>
+          <strong>New monthly payment from month ${extra.month + 1}:</strong> ${formatMoney(newMonthlyPayment)}<br>
+        `;
+
+        // Update for the next loop
+        currentBalance = balanceAfterExtra;
+        currentMonthlyPayment = newMonthlyPayment;
+        lastMonth = extra.month;
       }
 
-      const remainingMonths = totalMonths - monthsUntilExtra;
-
-      let newMonthlyPayment;
-      if (monthlyRate === 0) {
-        newMonthlyPayment = balanceAfterExtra / remainingMonths;
-      } else {
-        newMonthlyPayment =
-          balanceAfterExtra * monthlyRate / (1 - Math.pow(1 + monthlyRate, -remainingMonths));
+      if (!loanPaidOff) {
+        html += `<br><em>After the last early payment, your monthly payment stays at ${formatMoney(currentMonthlyPayment)} until the end of the term (unless you pay extra again).</em>`;
       }
-
-      html += `
-        <br><strong>Early part payment result:</strong><br>
-        Balance just before extra payment (month ${monthsUntilExtra}): ${balanceBeforeExtra.toFixed(2)}<br>
-        Extra payment: ${extraPayment.toFixed(2)}<br>
-        Balance after extra payment: ${balanceAfterExtra.toFixed(2)}<br>
-        Remaining months after extra payment: ${remainingMonths}<br>
-        <strong>New monthly payment after extra payment:</strong> ${newMonthlyPayment.toFixed(2)}
-      `;
 
       resultsDiv.innerHTML = html;
     }
