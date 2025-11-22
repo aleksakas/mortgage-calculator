@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Mortgage Calculator (with optional early payment)</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 650px;
+      margin: 20px auto;
+      padding: 10px;
+    }
+    label {
+      display: block;
+      margin-top: 10px;
+    }
+    input[type="number"] {
+      width: 100%;
+      padding: 6px;
+      margin-top: 4px;
+      box-sizing: border-box;
+    }
+    .inline {
+      display: inline-block;
+      margin-top: 10px;
+    }
+    button {
+      margin-top: 15px;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+    .result {
+      margin-top: 20px;
+      padding: 10px;
+      border: 1px solid #ccc;
+    }
+    .extra-section {
+      margin-top: 10px;
+      padding: 10px;
+      border: 1px dashed #aaa;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <h1>Mortgage Calculator</h1>
+
+  <h3>Basic loan info</h3>
+
+  <label>
+    Total property price:
+    <input id="totalPrice" type="number" step="1" placeholder="e.g. 200000">
+  </label>
+
+  <label>
+    Initial deposit:
+    <input id="initialDeposit" type="number" step="1" placeholder="e.g. 40000">
+  </label>
+
+  <label>
+    Annual interest rate (%):
+    <input id="interestRate" type="number" step="1" placeholder="e.g. 5">
+  </label>
+
+  <label>
+    Loan term (years):
+    <input id="years" type="number" step="1" placeholder="e.g. 30">
+  </label>
+
+  <label class="inline">
+    <input type="checkbox" id="useEarlyPayment" onchange="toggleExtraSection()">
+    Use early part payment
+  </label>
+
+  <div id="extraSection" class="extra-section">
+    <h3>Early (extra) payment details</h3>
+
+    <label>
+      Months after start when you make extra payment:
+      <input id="monthsUntilExtra" type="number" step="1" placeholder="e.g. 60 for 5 years">
+    </label>
+
+    <label>
+      Extra payment amount:
+      <input id="extraPayment" type="number" step="1" placeholder="e.g. 10000">
+    </label>
+  </div>
+
+  <button onclick="calculateMortgage()">Calculate</button>
+
+  <div id="results" class="result"></div>
+
+  <script>
+    function toggleExtraSection() {
+      const useEarly = document.getElementById('useEarlyPayment').checked;
+      document.getElementById('extraSection').style.display = useEarly ? 'block' : 'none';
+    }
+
+    function calculateMortgage() {
+      const totalPrice = parseFloat(document.getElementById('totalPrice').value);
+      const initialDeposit = parseFloat(document.getElementById('initialDeposit').value);
+      const interestRate = parseFloat(document.getElementById('interestRate').value);
+      const years = parseInt(document.getElementById('years').value, 10);
+
+      const useEarly = document.getElementById('useEarlyPayment').checked;
+      const monthsUntilExtra = parseInt(document.getElementById('monthsUntilExtra')?.value, 10);
+      const extraPayment = parseFloat(document.getElementById('extraPayment')?.value);
+
+      const resultsDiv = document.getElementById('results');
+      resultsDiv.innerHTML = '';
+
+      if (
+        isNaN(totalPrice) ||
+        isNaN(initialDeposit) ||
+        isNaN(interestRate) ||
+        isNaN(years)
+      ) {
+        resultsDiv.innerHTML = '<strong>Please fill in total price, deposit, rate and years.</strong>';
+        return;
+      }
+
+      const loanAmount = totalPrice - initialDeposit;
+      if (loanAmount <= 0) {
+        resultsDiv.innerHTML = '<strong>Loan amount must be greater than 0 (price - deposit).</strong>';
+        return;
+      }
+
+      const annualRate = interestRate / 100;
+      const monthlyRate = annualRate / 12;
+      const totalMonths = years * 12;
+
+      let originalMonthlyPayment;
+      if (monthlyRate === 0) {
+        originalMonthlyPayment = loanAmount / totalMonths;
+      } else {
+        originalMonthlyPayment =
+          loanAmount * monthlyRate / (1 - Math.pow(1 + monthlyRate, -totalMonths));
+      }
+
+      let html = `
+        <strong>Loan amount:</strong> ${loanAmount.toFixed(2)}<br>
+        <strong>Original monthly payment:</strong> ${originalMonthlyPayment.toFixed(2)}<br>
+        <strong>Loan term:</strong> ${years} years (${totalMonths} months)<br>
+        <strong>Interest rate:</strong> ${interestRate.toFixed(2)} % per year<br>
+      `;
+
+      if (!useEarly) {
+        resultsDiv.innerHTML = html;
+        return;
+      }
+
+      if (
+        isNaN(monthsUntilExtra) ||
+        isNaN(extraPayment)
+      ) {
+        resultsDiv.innerHTML = html + '<br><strong>Please fill in early payment details or uncheck "Use early part payment".</strong>';
+        return;
+      }
+
+      if (monthsUntilExtra <= 0 || monthsUntilExtra >= totalMonths) {
+        resultsDiv.innerHTML = html +
+          '<br><strong>Months until extra payment must be between 1 and total loan months - 1.</strong>';
+        return;
+      }
+
+      let balanceBeforeExtra;
+      if (monthlyRate === 0) {
+        balanceBeforeExtra = loanAmount - originalMonthlyPayment * monthsUntilExtra;
+      } else {
+        const k = monthsUntilExtra;
+        balanceBeforeExtra =
+          loanAmount * Math.pow(1 + monthlyRate, k) -
+          originalMonthlyPayment * (Math.pow(1 + monthlyRate, k) - 1) / monthlyRate;
+      }
+
+      const balanceAfterExtra = balanceBeforeExtra - extraPayment;
+
+      if (balanceAfterExtra <= 0) {
+        html += `
+          <br><strong>Early part payment result:</strong><br>
+          Balance just before extra payment (month ${monthsUntilExtra}): ${balanceBeforeExtra.toFixed(2)}<br>
+          Extra payment: ${extraPayment.toFixed(2)}<br>
+          New balance: ${balanceAfterExtra.toFixed(2)}<br>
+          <strong>Your extra payment is large enough to pay off the loan at that time.</strong>
+        `;
+        resultsDiv.innerHTML = html;
+        return;
+      }
+
+      const remainingMonths = totalMonths - monthsUntilExtra;
+
+      let newMonthlyPayment;
+      if (monthlyRate === 0) {
+        newMonthlyPayment = balanceAfterExtra / remainingMonths;
+      } else {
+        newMonthlyPayment =
+          balanceAfterExtra * monthlyRate / (1 - Math.pow(1 + monthlyRate, -remainingMonths));
+      }
+
+      html += `
+        <br><strong>Early part payment result:</strong><br>
+        Balance just before extra payment (month ${monthsUntilExtra}): ${balanceBeforeExtra.toFixed(2)}<br>
+        Extra payment: ${extraPayment.toFixed(2)}<br>
+        Balance after extra payment: ${balanceAfterExtra.toFixed(2)}<br>
+        Remaining months after extra payment: ${remainingMonths}<br>
+        <strong>New monthly payment after extra payment:</strong> ${newMonthlyPayment.toFixed(2)}
+      `;
+
+      resultsDiv.innerHTML = html;
+    }
+  </script>
+</body>
+</html>
